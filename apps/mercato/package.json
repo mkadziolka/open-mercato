@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "sync:gamification": "node ../../../scripts/sync-gamification.mjs",
-    "dev": "mercato server dev",
+    "dev": "yarn sync:gamification && mercato server dev",
     "build": "yarn sync:gamification && NODE_ENV=production next build",
     "start": "NODE_OPTIONS='-r newrelic' mercato server start",
     "lint": "next lint",
