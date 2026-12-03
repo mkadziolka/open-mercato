@@ -94,6 +94,22 @@ describe('Event bus', () => {
     expect(calls[1]).toEqual({ value: 2 })
   })
 
+  test('non-persistent gamification.points.updated is delivered and not queued', async () => {
+    const queueDir = path.resolve('.mercato/queue', 'events')
+    const queuePath = path.join(queueDir, 'queue.json')
+    const received: unknown[] = []
+    const bus = createEventBus({ resolve: ((name: string) => name) as any })
+    bus.on('gamification.points.updated', (payload) => { received.push(payload) })
+
+    await bus.emit('gamification.points.updated', { derivedEventId: 'evt-1' })
+
+    expect(received).toEqual([{ derivedEventId: 'evt-1' }])
+    if (fs.existsSync(queuePath)) {
+      const list = readJson(queuePath)
+      expect(list).toEqual([])
+    }
+  })
+
   test('non-persistent events are not queued', async () => {
     const queueDir = path.resolve('.mercato/queue', 'events')
     const queuePath = path.join(queueDir, 'queue.json')

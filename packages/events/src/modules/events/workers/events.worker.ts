@@ -66,6 +66,12 @@ export default async function handle(
   ctx: JobContext & HandlerContext
 ): Promise<void> {
   const { event, payload } = job.payload
+
+  // `gamification.points.updated` is delivered in-process. Replaying a queued
+  // copy would call the webhook fan-out a second time (a new HTTP delivery,
+  // not a retry). Ack the job and leave the subscriber uninvoked.
+  if (event === 'gamification.points.updated') return
+
   const listeners = getListenerMap()
   const subscribers = listeners.get(event)
 

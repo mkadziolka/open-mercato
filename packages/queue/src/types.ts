@@ -21,6 +21,12 @@ export type QueuedJob<T = unknown> = {
   createdAt: string
   /** Optional metadata for the job */
   metadata?: Record<string, unknown>
+  /**
+   * Set only on BullMQ queue `events` jobs created after the wait-depth cap.
+   * Jobs without it are the pre-fix backlog and are deleted without running
+   * handlers when the events worker starts.
+   */
+  eventsQueueVersion?: number
 }
 
 /**

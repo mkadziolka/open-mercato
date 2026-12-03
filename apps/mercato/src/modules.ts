@@ -17,6 +17,7 @@ export const enabledModules: ModuleEntry[] = [
   { id: 'configs', from: '@open-mercato/core' },
   { id: 'attachments', from: '@open-mercato/core' },
   { id: 'messages', from: '@open-mercato/core' },
+  { id: 'events', from: '@open-mercato/events' },
   { id: 'scheduler', from: '@open-mercato/scheduler' },
   { id: 'example', from: '@app' },
 ]

@@ -83,6 +83,30 @@ describe('Events Worker', () => {
       expect(receivedPayloads[0]).toEqual({ userId: '123', name: 'Test User' })
     })
 
+    it('acks gamification.points.updated without calling subscribers', async () => {
+      const receivedPayloads: unknown[] = []
+      const mockModule: Module = {
+        id: 'gamification',
+        subscribers: [
+          {
+            id: 'gamification:webhook-fanout:points-updated',
+            event: 'gamification.points.updated',
+            handler: async (payload: unknown) => {
+              receivedPayloads.push(payload)
+            },
+          },
+        ],
+      }
+      registerCliModules([mockModule])
+
+      await handle(
+        createMockJob('gamification.points.updated', { derivedEventId: 'evt-1' }),
+        createMockContext(),
+      )
+
+      expect(receivedPayloads).toEqual([])
+    })
+
     it('should dispatch to multiple subscribers for same event', async () => {
       const subscriber1Calls: unknown[] = []
       const subscriber2Calls: unknown[] = []

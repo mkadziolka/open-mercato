@@ -1,5 +1,14 @@
 import type { Queue, QueuedJob, JobHandler, AsyncQueueOptions, ProcessResult } from '../types'
 import { getRedisUrl, parseRedisUrl } from '@open-mercato/shared/lib/redis/connection'
+import {
+  EVENTS_QUEUE_NAME,
+  buildQueueAddOptions,
+  isLegacyEventsJob,
+  recordEventsQueueShed,
+  resolveEventsQueueMaxWaiting,
+  shouldShedEventsJob,
+  stampEventsJob,
+} from './eventsQueuePolicy'
 
 // BullMQ interface types - we define the shape we use to maintain type safety
 // while keeping bullmq as an optional peer dependency
@@ -7,15 +16,21 @@ type ConnectionOptions = { host?: string; port?: number; password?: string; db?:
 
 type BullRepeatOptions = { every?: number; pattern?: string }
 
+interface BullJob<T> {
+  data: T
+  remove: () => Promise<void>
+}
+
 interface BullQueueInterface<T> {
   add: (
     name: string,
     data: T,
-    opts?: { removeOnComplete?: boolean; removeOnFail?: number; repeat?: BullRepeatOptions },
+    opts?: { removeOnComplete?: boolean; removeOnFail?: number; attempts?: number; repeat?: BullRepeatOptions },
   ) => Promise<{ id?: string }>
   obliterate: (opts?: { force?: boolean }) => Promise<void>
   close: () => Promise<void>
   getJobCounts: (...states: string[]) => Promise<Record<string, number>>
+  getJobs?: (types: string[], start?: number, end?: number, asc?: boolean) => Promise<Array<BullJob<T>>>
   getRepeatableJobs?: () => Promise<Array<{ key: string; name: string }>>
   removeRepeatableByKey?: (key: string) => Promise<boolean>
 }
@@ -112,6 +127,32 @@ export function createAsyncQueue<T = unknown>(
   // Queue Implementation
   // -------------------------------------------------------------------------
 
+  async function discardLegacyEventsJobs(queue: BullQueueInterface<QueuedJob<T>>): Promise<void> {
+    if (name !== EVENTS_QUEUE_NAME || !queue.getJobs) return
+    const pageSize = 200
+    let start = 0
+    for (let pass = 0; pass < 10000; pass += 1) {
+      const batch = await queue.getJobs(
+        ['waiting', 'delayed', 'paused'],
+        start,
+        start + pageSize - 1,
+        true,
+      )
+      if (!batch || batch.length === 0) return
+      let removed = 0
+      for (const job of batch) {
+        if (!isLegacyEventsJob(name, job.data)) continue
+        await job.remove()
+        removed += 1
+      }
+      if (removed === 0) {
+        start += batch.length
+        if (batch.length < pageSize) return
+        continue
+      }
+    }
+  }
+
   async function enqueue(data: T): Promise<string> {
     const queue = await getQueue()
     const jobData: QueuedJob<T> = {
@@ -119,17 +160,30 @@ export function createAsyncQueue<T = unknown>(
       payload: data,
       createdAt: new Date().toISOString(),
     }
+    stampEventsJob(name, jobData)
 
-    const job = await queue.add(jobData.id, jobData, {
-      removeOnComplete: true,
-      removeOnFail: 1000, // Keep last 1000 failed jobs
-    })
+    if (name === EVENTS_QUEUE_NAME) {
+      // `process` in this closure is the queue method, not Node's global.
+      const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
+      const maxWaiting = resolveEventsQueueMaxWaiting(env?.EVENTS_QUEUE_MAX_WAITING)
+      const counts = await queue.getJobCounts('waiting')
+      const waiting = counts.waiting ?? 0
+      if (shouldShedEventsJob(name, waiting, maxWaiting)) {
+        recordEventsQueueShed()
+        console.error(`[queue:${name}] refusing enqueue; waiting=${waiting} cap=${maxWaiting}`)
+        return jobData.id
+      }
+    }
+
+    const job = await queue.add(jobData.id, jobData, buildQueueAddOptions(name))
 
     return job.id ?? jobData.id
   }
 
   async function process(handler: JobHandler<T>): Promise<ProcessResult> {
     const { Worker } = await getBullMQ()
+    const queue = await getQueue()
+    await discardLegacyEventsJobs(queue)
 
     // Create worker that processes jobs
     bullWorker = new Worker<QueuedJob<T>>(
